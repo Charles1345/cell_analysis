@@ -1,0 +1,66 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loblaw Bio · Immune cell analysis</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f3;color:#193533;font:16px/1.5 system-ui,sans-serif}header{background:#123b37;color:white;padding:36px max(5vw,20px)}header small{letter-spacing:.12em}h1{font:normal clamp(34px,5vw,62px)/1.1 Georgia;margin:12px 0}main{max-width:1200px;margin:auto;padding:24px}nav{display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid #bbc9c3;padding-bottom:12px}button,input,select{font:inherit;padding:7px 12px;border:1px solid #9fb4aa;border-radius:5px;background:white;color:inherit}button{cursor:pointer}button[aria-pressed=true]{background:#17584d;color:white}button:disabled{opacity:.45}a{color:#006455}table{border-collapse:collapse;width:100%;background:white;font-variant-numeric:tabular-nums}th,td{border-bottom:1px solid #d8e1da;text-align:left;padding:8px 12px;white-space:nowrap}th{background:#e4ece6}.scroll{overflow:auto;margin:16px 0}.controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}.card{padding:16px;background:white;border:1px solid #d7e1dc;border-radius:8px}.card h3{margin:0 0 8px}svg{width:100%;height:auto}h2{font:normal 32px Georgia}strong{color:#07594c}
+</style>
+<header><small>LOBLAW BIO</small><h1>Immune cell analysis</h1></header><main>
+<nav aria-label="Analysis views"><button data-tab="freq">Sample frequencies</button><button data-tab="response">Treatment response</button><button data-tab="base">Baseline cohort</button></nav>
+<section id="freq"><h2>Sample frequencies</h2><p>Each percentage is the population’s share of all five cell counts in the sample.</p>
+<div class="controls"><label>Sample ID <input id="query" type="search"></label><label>Population <select id="pop"><option value="">All populations</option></select></label><a href="frequencies.csv" download>Download frequencies</a></div><div id="frequencyTable"></div></section>
+<section id="response" hidden><h2>Response to miraclib</h2><p>Melanoma · PBMC · All visits. Each subject contributes one mean frequency per population.</p><div id="plots" class="grid"></div>
+<p>Green shows responders and gold shows non-responders. Boxes span the middle 50% of subjects. The line marks the median, whiskers extend to the most extreme values within 1.5 interquartile ranges, and dots show observations beyond the whiskers. All plots use the same percentage scale.</p>
+<h3>Statistical comparison</h3><p id="finding"></p><p>Both tests are two-sided. Welch compares group means. Mann–Whitney compares ranks. Holm adjustment covers all ten comparisons. Group means and medians are percentages.</p><div id="tests"></div><a href="statistics.csv" download>Download full precision statistics</a></section>
+<section id="base" hidden><h2>Baseline cohort</h2><p>Melanoma PBMC samples collected on day 0 from subjects treated with miraclib.</p><div id="summaries" class="grid"></div><h3>Mean B-cell count across all treatments and sample types</h3><p><strong id="mean"></strong> cells per sample among male melanoma responders at day 0.</p><h3>Baseline samples</h3><label>Project <select id="projects"><option value="">All projects</option></select></label> · <a href="baseline.csv" download>Download baseline samples</a><div id="baselineTable"></div></section></main>
+<script>
+const data=/*DATA*/;
+const el=id=>document.getElementById(id);
+const escapeHtml=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+function table(headers,rows){
+ return '<div class="scroll"><table><thead><tr>'+headers.map(x=>'<th>'+escapeHtml(x)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(x=>'<td>'+escapeHtml(x??'—')+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+}
+function pages(target,headers,rows,page=0){
+ const size=20, start=page*size;
+ target.innerHTML=table(headers,rows.slice(start,start+size))+'<div class="controls"><button>Previous</button><span aria-live="polite">'+(rows.length?(start+1)+'–'+Math.min(start+size,rows.length)+' of '+rows.length.toLocaleString():'No matching rows')+'</span><button>Next</button></div>';
+ const [prev,next]=target.querySelectorAll('button');
+ prev.disabled=page===0; next.disabled=start+size>=rows.length;
+ prev.onclick=()=>pages(target,headers,rows,page-1); next.onclick=()=>pages(target,headers,rows,page+1);
+}
+function frequencies(){
+ const rows=data.freq.filter(r=>r[0].includes(el('query').value.trim())&&(!el('pop').value||r[2]===el('pop').value));
+ pages(el('frequencyTable'),['sample','total_count','population','count','percentage'],rows.map(r=>[...r.slice(0,4),r[4]?.toFixed(2)]));
+}
+function baseline(){
+ const rows=data.base.filter(r=>!el('projects').value||r.project===el('projects').value);
+ const keys=Object.keys(data.base[0]);pages(el('baselineTable'),keys,rows.map(r=>keys.map(k=>r[k])));
+}
+for(const btn of document.querySelectorAll('nav button'))btn.onclick=()=>{
+ for(const b of document.querySelectorAll('nav button')){el(b.dataset.tab).hidden=b!==btn;b.setAttribute('aria-pressed',String(b===btn));}
+};
+document.querySelector('nav button').click();
+for(const p of Object.keys(data.groups))el('pop').add(new Option(p,p));
+for(const {project} of data.summaries.project)el('projects').add(new Option(project,project));
+el('query').oninput=el('pop').onchange=frequencies;el('projects').onchange=baseline;frequencies();baseline();
+el('mean').textContent=data.mean;
+for(const [key,title] of [['project','Samples by project'],['response','Subjects by response'],['sex','Subjects by sex']]){
+ el('summaries').insertAdjacentHTML('beforeend','<article class="card"><h3>'+title+'</h3>'+table([key,'Count'],data.summaries[key].map(r=>[r[key],r.n]))+'</article>');
+}
+const scale=Math.ceil(Math.max(...Object.values(data.groups).flatMap(g=>[Math.max(...g.yes),Math.max(...g.no)]))/10)*10;
+function box(values,x,color){
+ const a=values.slice().sort((a,b)=>a-b), q=p=>{const i=(a.length-1)*p,j=Math.floor(i);return a[j]+(i-j)*(a[Math.ceil(i)]-a[j]);};
+ const low=q(.25),high=q(.75),iqr=high-low, inside=a.filter(v=>v>=low-1.5*iqr&&v<=high+1.5*iqr), y=v=>150-v*130/scale;
+ const top=y(inside.at(-1)),bottom=y(inside[0]);
+ return `<g stroke="${color}" fill="${color}"><title>Median ${q(.5).toFixed(2)}%, Q1 ${low.toFixed(2)}%, Q3 ${high.toFixed(2)}%</title><path d="M${x} ${top}V${bottom} M${x-8} ${top}h16 M${x-8} ${bottom}h16"/><rect x="${x-17}" y="${y(high)}" width="34" height="${y(low)-y(high)}"/><path stroke="white" stroke-width="2" d="M${x-17} ${y(q(.5))}h34"/>${a.filter(v=>v<inside[0]||v>inside.at(-1)).map(v=>`<circle cx="${x}" cy="${y(v)}" r="2"/>`).join('')}</g>`;
+}
+for(const [p,g] of Object.entries(data.groups)){
+ let axis='';for(let t=0;t<=scale;t+=10){const y=150-130*t/scale;axis+=`<text x="0" y="${y+4}">${t}%</text><path stroke="#dde4de" d="M30 ${y}h145"/>`;}
+ el('plots').insertAdjacentHTML('beforeend',`<article class="card"><h3>${p}</h3><svg viewBox="0 0 180 180" role="img" aria-label="${p} responder and non-responder frequencies" font-size="11">${axis}${box(g.yes,65,'#147260')}${box(g.no,135,'#966318')}<text x="65" y="174" text-anchor="middle">Yes</text><text x="135" y="174" text-anchor="middle">No</text></svg></article>`);
+}
+const findings=[];
+for(const [label,flag] of [["Welch’s t-test","welch_significant"],["Mann–Whitney U","significant"]]){
+ const hits=data.stats.filter(r=>r[flag]).map(r=>r.population);
+ findings.push(label+' reached adjusted p < 0.05 for '+(hits.join(', ')||'no populations')+'.');
+}
+el('finding').textContent=findings.join(' ');
+el('tests').innerHTML='<h4>Welch’s t-test</h4>'+table(['Population','Mean (yes)','Mean (no)','t','Raw p','Holm p'],data.stats.map(r=>[r.population,r.mean_yes.toFixed(2),r.mean_no.toFixed(2),r.welch_t.toFixed(2),r.welch_p.toPrecision(3),r.welch_holm_p.toPrecision(3)]))
+ +'<h4>Mann–Whitney U</h4>'+table(['Population','Responders','Non-responders','Median (yes)','Median (no)','U','Raw p','Holm p'],data.stats.map(r=>[r.population,r.responders,r.nonresponders,r.median_yes.toFixed(2),r.median_no.toFixed(2),r.U,r.p.toPrecision(3),r.holm_p.toPrecision(3)]));
+</script></html>
